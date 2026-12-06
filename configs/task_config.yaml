@@ -1,0 +1,206 @@
+# ==============================================================================
+# Single Source of Truth Configuration for Vietnamese TikTok Data Science Pipeline
+# Khớp với hệ thống specs/00..05 (Domain-Agnostic, Colab-First)
+# ==============================================================================
+
+project:
+  name: "khdl_tiktok_vn"
+  mode: "pilot"                  # "pilot" (test nhanh 2-3 video) | "full" (quy mô đồ án)
+  dataset_version: "v0_pilot"    # Đổi sang "v1_full" khi chạy dữ liệu thật
+  seed: 42
+  timezone: "Asia/Ho_Chi_Minh"
+
+# ------------------------------------------------------------------------------
+# 1. Quản lý Đường dẫn 2 Tầng (Google Drive bền vững vs. Colab Local tạm)
+# ------------------------------------------------------------------------------
+paths:
+  drive_root: "/content/drive/MyDrive/KHDL_TikTok"
+  local_tmp: "/tmp/khdl_work"
+  resources_dir: "data/resources"          # Chứa teencode4.txt, vietnamese-stopwords.txt
+  raw_dir: "data/raw/${project.dataset_version}"
+  processed_dir: "data/processed/${project.dataset_version}"
+  splits_dir: "data/splits/${project.dataset_version}"
+  cache_dir: "data/cache"                  # Lưu cache LLM batching để resume không mất tiền
+  outputs_dir: "outputs/${project.dataset_version}"
+  checkpoints_dir: "checkpoints/best/${project.dataset_version}"
+
+# ------------------------------------------------------------------------------
+# 2. Cờ bật/tắt & Cấu hình Giai đoạn 1: Thu thập & ASR
+# ------------------------------------------------------------------------------
+collection:
+  output_format: "jsonl"                   # Append-only + resume an toàn trên Colab
+  crawler_primary: "apify"                 # Ưu tiên Apify mặc định trên Colab tránh bị TikTok chặn IP ("apify" | "apify_import" | "tokscrape" | "tiktokapi")
+  crawler_fallback: "tokscrape"            # Dự phòng khi không dùng Apify
+  apify:
+    api_token_env_var: "APIFY_API_TOKEN"
+    video_actor: "clockworks/tiktok-scraper"
+    comment_actor: "clockworks/tiktok-comments-scraper"
+    import_videos_dir: "data/raw/${project.dataset_version}/apify_videos"
+    import_comments_dir: "data/raw/${project.dataset_version}/apify_comments"
+  max_consecutive_errors: 3                # Quá 3 lỗi 403/captcha liên tiếp -> kích hoạt fallback
+  request_delay_sec: [1.5, 3.5]            # Khoảng nghỉ ngẫu nhiên (giây) chống khóa IP
+  enable_asr: false                        # Tắt ASR cho nhánh Engagement-Sentiment Gap + ML thuần
+  asr_primary: "faster_whisper"            # "faster_whisper" | "google_sr"
+  asr_model_size: "small"                  # "tiny" | "base" | "small" | "medium"
+  asr_compute_type: "auto"                 # "auto" | "float16" | "int8"
+  asr_skip_slideshow: true                 # Tự động bỏ qua ASR với bài ảnh trượt
+  asr_max_duration_sec: 180                # Bỏ qua ASR với video dài quá 3 phút (180s)
+
+  # Giới hạn mẫu theo chế độ vận hành
+  limits:
+    pilot:
+      max_kols: 3                          # Tối thiểu 3 video để kiểm thử được Group Split (train/val/test)
+      max_videos_per_kol: 1
+      max_comments_per_video: 100
+      max_replies_per_comment: 5
+      with_replies: true
+    full:
+      max_kols: 20
+      max_videos_per_kol: 5
+      max_comments_per_video: 100
+      max_replies_per_comment: 5
+      with_replies: true
+
+  # Điền danh sách KOL / URL / Hashtag khi chốt đề tài
+  targets:
+    kol_usernames: []                      # VD: ["kol_a", "kol_b"]
+    seed_video_urls: []                    # Dùng nhanh cho mode: pilot (2-3 URL bất kỳ)
+    hashtags: []
+
+# ------------------------------------------------------------------------------
+# 3. Cấu hình Giai đoạn 2 & 3: Làm sạch, Feature Engineering & EDA
+# ------------------------------------------------------------------------------
+preprocessing:
+  allowed_languages: ["vi"]
+  langdetect_min_words: 6                  # Chỉ chạy langdetect cho comment >= 6 từ (tránh xóa oan câu ngắn)
+  min_word_count: 2
+  anonymize_mentions_token: "@USER"
+  hash_salt_env_var: "KHDL_HASH_SALT"      # Lưu trong Colab Secrets, không hardcode ở đây
+  teencode_file: "teencode4.txt"
+  stopwords_file: "vietnamese-stopwords.txt"
+  wordcloud_font_url: "https://github.com/JulietaUla/Montserrat/raw/master/fonts/ttf/Montserrat-Black.ttf"
+  merge_phrases:                           # Bổ sung cụm từ chuyên ngành khi chốt đề tài
+    - "nhận booking"
+    - "quảng cáo lố"
+    - "giỏ hàng"
+
+# ------------------------------------------------------------------------------
+# 4. Cấu hình Giai đoạn 4: Gán nhãn Batch LLM & Kiểm định QA
+# ------------------------------------------------------------------------------
+labeling:
+  # Mọi provider tương thích OpenAI (Gemini OpenAI-compat, Qwen/vLLM, Groq, OpenAI)
+  llm_primary:
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai/"
+    model: "gemini-2.5-flash"
+    api_key_env_var: "GEMINI_API_KEY"
+  llm_fallback:
+    base_url: "https://api.groq.com/openai/v1"
+    model: "llama-3.3-70b-versatile"
+    api_key_env_var: "GROQ_API_KEY"
+
+  prompt_version: "v1"                     # Tăng lên "v2" khi sửa prompt để tự làm mới cache
+  group_batch_by_video: true               # Gom batch theo video_id (gửi transcript 1 lần/batch)
+  batch_size: 10                           # Số bình luận / 1 request LLM
+  temperature: 0.0
+  review_threshold: 0.75                   # confidence < 0.75 -> needs_review = true
+  max_budget_usd: 5.0                      # Giới hạn chi phí an toàn
+  include_video_transcript: false          # Tắt ASR -> dùng vid_description làm ngữ cảnh video
+  max_transcript_chars: 500                # Cắt ngắn transcript để tiết kiệm token
+
+  # Bộ nhãn cảm xúc bình luận TikTok tiếng Việt (dùng cho Gemini/Groq Batch Labeling)
+  labels:
+    - id: 0
+      name: "NEGATIVE"
+      description: "Bình luận tiêu cực: chê sản phẩm, phàn nàn trải nghiệm xấu, nghi ngờ KOL nhận booking/quảng cáo lố, hoặc mỉa mai châm biếm."
+    - id: 1
+      name: "NEUTRAL"
+      description: "Bình luận trung lập: hỏi giá, xin link mua hàng, hỏi tư vấn, nhận xét chung chung hoặc chỉ khen ngoại hình/nhạc nền không liên quan nội dung review."
+    - id: 2
+      name: "POSITIVE"
+      description: "Bình luận tích cực: khen chất lượng sản phẩm/nội dung, xác nhận đã dùng thấy hiệu quả, hoặc bày tỏ sự tin tưởng vào review của KOL."
+
+  qa:
+    gold_sample_size:
+      pilot: 30
+      full: 300
+    min_cohen_kappa: 0.75
+    export_encoding: "utf-8-sig"           # Mở trực tiếp Excel / Google Sheets không lỗi dấu TV
+
+  split:
+    group_by: "video_id"                   # BẮT BUỘC chống Data Leakage (fallback stratified nếu < 3 video)
+    prioritize_human_gold_in_test: true    # Xuất thêm test_gold.csv (100% nhãn người xác thực)
+    train_ratio: 0.70
+    val_ratio: 0.15
+    test_ratio: 0.15
+
+# ------------------------------------------------------------------------------
+# 5. Cấu hình Giai đoạn 5 & 6: Mô hình hóa & Đánh giá
+# ------------------------------------------------------------------------------
+modeling:
+  text_column_by_model:
+    visobert: "cleaned_text_visobert"      # SentencePiece: KHÔNG tách từ (_)
+    phobert: "cleaned_text_phobert"        # PhoBERT: BẮT BUỘC tách từ ViTokenizer (_)
+    llm: "raw_text"                        # Đã ẩn danh @USER, giữ ngữ cảnh tự nhiên
+  minority_class_id: 0                     # Cập nhật theo lớp thiểu số trọng tâm của đề tài
+  max_length: 256
+  fp16: true
+
+  baseline_ml:
+    embedding_model: "vinai/phobert-base-v2"
+    embedding_batch_size: 64
+    cache_embeddings: true
+    classifiers: ["logistic", "svm", "rf", "mlp"]  # Pure scikit-learn (không dùng TensorFlow)
+    cv_scoring: "f1_macro"
+    class_weight: "balanced"
+    enable_pseudo_labeling: false
+    pseudo_conf_threshold: 0.95
+
+  transformer:
+    models:
+      - "uitnlp/visobert"                  # Bắt buộc transformers>=4.36,<5.0
+      - "vinai/phobert-base-v2"
+    loss_variants:
+      - "ce"
+      - "weighted_ce"                      # compute_class_weights('balanced')
+      - "focal"                            # FocalLoss(gamma=2.0, alpha=class_weights)
+    focal_gamma: 2.0
+    batch_size: 16
+    gradient_accumulation_steps: 1         # Đổi thành batch_size=8, grad_accum=2 nếu OOM trên T4
+    save_total_limit: 1                    # Chỉ giữ 1 best checkpoint tránh đầy Google Drive
+    learning_rate: 2.0e-5
+    epochs: 4
+    warmup_ratio: 0.1
+    weight_decay: 0.01
+    metric_for_best_model: "macro_f1"
+    pair_truncation: "only_second"         # Cho Nhánh 3B: luôn giữ nguyên bình luận, chỉ cắt transcript
+
+  metadata_fusion:
+    enabled: false                         # Bật true ở Nhánh 3A (CustLinear / BasisCustLinear)
+    categorical_cols: ["vid_is_ad", "kol_tier"]
+    kol_tier_bins: [0, 10000, 100000, 1000000, 1000000000]  # Nano / Micro / Macro / Mega
+    kol_tier_labels: ["nano", "micro", "macro", "mega"]
+    fusion_type: "BasisCustLinear"         # "CustLinear" | "BasisCustLinear" | "CustBias"
+
+# ------------------------------------------------------------------------------
+# 6. Cấu hình Nhánh Engagement-Sentiment Gap + ML Thuần (Kế thừa IndoBERT 2026)
+# ------------------------------------------------------------------------------
+engagement_gap:
+  sentiment_source: "llm"                  # "llm" (mặc định: đọc từ Notebook 03) | "visobert" (dự phòng)
+  sentiment_model: "5CD-AI/Vietnamese-Sentiment-visobert"  # Dùng khi sentiment_source == "visobert"
+  sentiment_batch_size: 64
+  sentiment_max_length: 256
+  min_comments_per_video: 10               # Loại video quá ít bình luận khỏi bảng cấp video
+  target_bins: 3                           # 3 lớp (Low/Medium/High) hoặc 2 lớp (Normal/Viral)
+  cv_splits: 5                             # Chạy song song StratifiedKFold & StratifiedGroupKFold(kol_username)
+  tfidf_max_features: 300
+  svd_components: 8                        # Fit riêng bên trong ColumnTransformer/Pipeline từng fold
+  models: ["logistic", "rf", "xgboost", "lightgbm"]
+  anti_overfit:
+    rf_max_depth: 4
+    rf_min_samples_leaf: 5
+    xgb_max_depth: 3
+    xgb_min_child_weight: 5
+    lgbm_max_depth: 3
+    lgbm_min_child_samples: 10
+    subsample: 0.8
+    colsample_bytree: 0.8

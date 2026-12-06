@@ -1,0 +1,41 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Secrets & Environment
+.env
+*.secret
+
+# Data & Heavy Artifacts (stored on Google Drive in Colab)
+.tmp_work/
+data/raw/
+data/processed/
+data/splits/
+data/cache/
+data/annotation/
+checkpoints/
+outputs/
+*.parquet
+*.jsonl
+*.mp4
+*.wav
+*.pt
+*.pth
+*.pkl
+*.h5
+
+# Keep dictionaries & configs tracked in Git
+!data/resources/
+!data/resources/*.txt
+!configs/
+!configs/*.yaml
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

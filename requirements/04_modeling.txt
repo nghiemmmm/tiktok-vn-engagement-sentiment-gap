@@ -1,0 +1,12 @@
+# Notebook 04: Baseline ML, ViSoBERT/PhoBERT Fine-Tuning (Imbalanced) & Evaluation
+# CRITICAL: Pin transformers<5.0 because transformers 5.x breaks uitnlp/visobert tokenization!
+torch>=2.2.0
+transformers>=4.36.0,<5.0.0
+accelerate>=0.30.0
+sentencepiece>=0.2.0
+pyyaml>=6.0.1
+pandas>=2.1.0
+numpy>=1.26.0
+scikit-learn>=1.4.0
+matplotlib>=3.8.0
+seaborn>=0.13.0
