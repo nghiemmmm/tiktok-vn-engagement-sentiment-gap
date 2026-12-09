@@ -218,7 +218,12 @@ def normalize_comment(
         or item.get("uniqueId")
         or user.get("unique_id")
     )
-    raw_parent = item.get("parent_id") or item.get("replyCommentId") or item.get("reply_id")
+    raw_parent = (
+        item.get("parent_id")
+        or item.get("repliesToId")
+        or item.get("replyCommentId")
+        or item.get("reply_id")
+    )
     parent_id = None if raw_parent in (None, "", "0", 0) else str(raw_parent)
 
     return {

@@ -76,6 +76,13 @@ def _load_json_files_from_dir(
     return items
 
 
+def _get_dataset_id(run: Any) -> str:
+    """Compatible with both `apify-client` v2.x (`Run.default_dataset_id`) and v1.x (`dict`)."""
+    if isinstance(run, dict):
+        return str(run["defaultDatasetId"])
+    return str(getattr(run, "default_dataset_id", None) or getattr(run, "defaultDatasetId"))
+
+
 def _collect_via_apify_api(cfg: ProjectConfig) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Run Apify TikTok Scraper + Comments Scraper Actors via `apify-client`."""
     try:
@@ -104,7 +111,7 @@ def _collect_via_apify_api(cfg: ProjectConfig) -> tuple[list[dict[str, Any]], li
 
     log.info("Running Apify video actor: %s", apify_cfg["video_actor"])
     vid_run = client.actor(apify_cfg["video_actor"]).call(run_input=video_input)
-    raw_videos = list(client.dataset(vid_run["defaultDatasetId"]).iterate_items())
+    raw_videos = list(client.dataset(_get_dataset_id(vid_run)).iterate_items())
 
     video_urls = [v.get("webVideoUrl") or v.get("url") for v in raw_videos if v.get("webVideoUrl") or v.get("url")]
     if not video_urls:
@@ -117,7 +124,7 @@ def _collect_via_apify_api(cfg: ProjectConfig) -> tuple[list[dict[str, Any]], li
     }
     log.info("Running Apify comment actor: %s for %d videos", apify_cfg["comment_actor"], len(video_urls))
     cmt_run = client.actor(apify_cfg["comment_actor"]).call(run_input=comment_input)
-    raw_comments = list(client.dataset(cmt_run["defaultDatasetId"]).iterate_items())
+    raw_comments = list(client.dataset(_get_dataset_id(cmt_run)).iterate_items())
     return raw_videos, raw_comments
 
 

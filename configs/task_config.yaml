@@ -5,8 +5,8 @@
 
 project:
   name: "khdl_tiktok_vn"
-  mode: "pilot"                  # "pilot" (test nhanh 2-3 video) | "full" (quy mô đồ án)
-  dataset_version: "v0_pilot"    # Đổi sang "v1_full" khi chạy dữ liệu thật
+  mode: "pilot"                  # "pilot" (test nhanh) | "full" (quy mô đồ án)
+  dataset_version: "v0_test_1kol" # Thư mục sạch riêng cho lần test 1 kênh đầu tiên
   seed: 42
   timezone: "Asia/Ho_Chi_Minh"
 
@@ -49,22 +49,22 @@ collection:
   # Giới hạn mẫu theo chế độ vận hành
   limits:
     pilot:
-      max_kols: 3                          # Tối thiểu 3 video để kiểm thử được Group Split (train/val/test)
-      max_videos_per_kol: 1
-      max_comments_per_video: 100
-      max_replies_per_comment: 5
+      max_kols: 1                          # Test gọn 1 kênh trước
+      max_videos_per_kol: 2                # Lấy 2 video gần nhất của kênh
+      max_comments_per_video: 20           # 20 cmt/video (~40 cmt, tốn < $0.05 Apify)
+      max_replies_per_comment: 3
       with_replies: true
     full:
       max_kols: 20
-      max_videos_per_kol: 5
-      max_comments_per_video: 100
+      max_videos_per_kol: 15
+      max_comments_per_video: 40           # Sweet spot 35-40 cmt/video (giống bài báo 2026)
       max_replies_per_comment: 5
       with_replies: true
 
   # Điền danh sách KOL / URL / Hashtag khi chốt đề tài
   targets:
-    kol_usernames: []                      # VD: ["kol_a", "kol_b"]
-    seed_video_urls: []                    # Dùng nhanh cho mode: pilot (2-3 URL bất kỳ)
+    kol_usernames: ["callmeduy"]           # <-- Đổi sang @username kênh TikTok bạn muốn test
+    seed_video_urls: []
     hashtags: []
 
 # ------------------------------------------------------------------------------
